@@ -1,5 +1,29 @@
 # Cryspike
 
+<!-- BOOK-NAV-START -->
+## Contents
+
+| Chapter | Type |
+|---|---|
+| 01 · [Why it works](#why-it-works) | Chapter |
+| 02 · [Features (v0.3)](#features-v03) | Chapter |
+| 03 · [Requirements](#requirements) | Chapter |
+| 04 · [Install](#install) | Chapter |
+| 05 · [Quick start](#quick-start) | Chapter |
+| 06 · [Configuration priority](#configuration-priority) | Chapter |
+| 07 · [CLI reference](#cli-reference) | Chapter |
+| 08 · [How the detector works](#how-the-detector-works) | Chapter |
+| 09 · [Project structure](#project-structure) | Chapter |
+| 10 · [License](#license) | Chapter |
+| 11 · [AI-maintained project notes (secondary — 2026-11-13)](#ai-maintained-project-notes-secondary-2026-11-13) | Chapter |
+| 12 · [Proposed hardening clarifications — open PR, not yet merged (2026-11-13)](#proposed-hardening-clarifications-open-pr-not-yet-merged-2026-11-13) | Section |
+| 13 · [Engineering Audit & Handover — 2026-11-17](#engineering-audit-handover-2026-11-17) | Chapter |
+| 14 · [Confirmed findings](#confirmed-findings) | Section |
+<!-- BOOK-NAV-END -->
+
+---
+
+
 **Detect silent crypto miners** by watching for sustained high GPU utilization while the system CPU is idle.
 
 Cryspike is a lightweight tool that samples GPU load + system CPU load. When the GPU stays hot while the machine is idle, it raises an alert and lists the processes using that GPU.
@@ -146,8 +170,3 @@ This section supplements the maintainer-authored README above; it does not repla
 - Comparing normal GPU workloads with suspicious utilization patterns
 - Alerting on repeated suspicious readings without declaring malware
 
----
-
-## Repository navigation
-
-[Alphabetical file index](FILE_INDEX.md)
