@@ -78,6 +78,7 @@ class MiningDetector:
         gpu_util: Optional[float],
         processes: Optional[Sequence[dict]] = None,
         excluded_processes: Optional[Sequence[str]] = None,
+        cpu_util: Optional[float] = None,
     ) -> bool:
         """Record one sample and return True once a full suspicious window exists."""
         if (
@@ -90,17 +91,18 @@ class MiningDetector:
             self.reset()
             return False
 
-        if psutil is None:
-            logger.warning("psutil is unavailable; CPU-idle state cannot be checked.")
-            self.reset()
-            return False
+        if cpu_util is None:
+            if psutil is None:
+                logger.warning("psutil is unavailable; CPU-idle state cannot be checked.")
+                self.reset()
+                return False
 
-        try:
-            cpu_util = psutil.cpu_percent(interval=None)
-        except Exception as exc:  # keep a transient sensor failure from crashing the monitor
-            logger.warning("Could not read CPU utilization (%s).", type(exc).__name__)
-            self.reset()
-            return False
+            try:
+                cpu_util = psutil.cpu_percent(interval=None)
+            except Exception as exc:  # keep a transient sensor failure from crashing the monitor
+                logger.warning("Could not read CPU utilization (%s).", type(exc).__name__)
+                self.reset()
+                return False
 
         if (
             not isinstance(cpu_util, (int, float))
