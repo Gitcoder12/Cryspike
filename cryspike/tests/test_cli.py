@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -112,3 +113,61 @@ def test_alert_path_reports_processes_and_resets_detector(monkeypatch) -> None:
     )
     detector.reset.assert_called_once()
     assert monitor.shutdown_called is True
+
+
+def test_multi_gpu_cycle_uses_one_shared_cpu_measurement(monkeypatch) -> None:
+    monitor = FakeMonitor(gpu_count=2, utilization=96.0)
+    configure_main(monkeypatch, CryspikeConfig(window=1), monitor)
+
+    detectors = []
+
+    class FakeDetector:
+        def __init__(self, **kwargs):
+            self.samples = []
+            detectors.append(self)
+
+        def analyze_reading(self, reading, **kwargs):
+            self.samples.append(kwargs.get("cpu_util"))
+            return False
+
+        def reset(self):
+            pass
+
+    monkeypatch.setattr(cli, "MiningDetector", FakeDetector)
+    cpu_samples = Mock(side_effect=[0.0, 55.0])
+    monkeypatch.setattr("psutil.cpu_percent", cpu_samples)
+    monkeypatch.setattr(cli.time, "sleep", Mock(side_effect=KeyboardInterrupt))
+
+    assert cli.main([]) == 0
+    assert len(detectors) == 2
+    assert [detector.samples for detector in detectors] == [[55.0], [55.0]]
+    assert cpu_samples.call_count == 2
+    assert monitor.shutdown_called is True
+
+
+def test_multi_gpu_cpu_sample_failure_is_shared_as_invalid(monkeypatch) -> None:
+    monitor = FakeMonitor(gpu_count=2, utilization=99.0)
+    configure_main(monkeypatch, CryspikeConfig(window=1), monitor)
+    samples = []
+
+    class FakeDetector:
+        def __init__(self, **kwargs):
+            pass
+
+        def analyze_reading(self, reading, **kwargs):
+            samples.append(kwargs.get("cpu_util"))
+            return False
+
+        def reset(self):
+            pass
+
+    monkeypatch.setattr(cli, "MiningDetector", FakeDetector)
+    monkeypatch.setattr(
+        "psutil.cpu_percent",
+        Mock(side_effect=[0.0, RuntimeError("sensor unavailable")]),
+    )
+    monkeypatch.setattr(cli.time, "sleep", Mock(side_effect=KeyboardInterrupt))
+
+    assert cli.main([]) == 0
+    assert len(samples) == 2
+    assert math.isnan(samples[0]) and math.isnan(samples[1])
