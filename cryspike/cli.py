@@ -126,6 +126,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             logger.info("Press Ctrl+C to stop.")
 
         while True:
+            try:
+                cycle_cpu_util = psutil.cpu_percent(interval=None)
+            except Exception as exc:
+                logger.warning(
+                    "Could not sample CPU utilization for this cycle (%s).",
+                    type(exc).__name__,
+                )
+                cycle_cpu_util = float("nan")
+
             for index in targets:
                 utilization = monitor.get_utilization(index)
                 candidate_processes = None
@@ -137,6 +146,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     utilization,
                     processes=candidate_processes,
                     excluded_processes=cfg.exclude_processes,
+                    cpu_util=cycle_cpu_util,
                 )
                 if triggered:
                     processes = (
