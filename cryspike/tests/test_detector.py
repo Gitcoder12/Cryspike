@@ -91,3 +91,27 @@ def test_invalid_gpu_reading_resets_window(value: float) -> None:
 def test_invalid_detector_settings_are_rejected(kwargs: dict) -> None:
     with pytest.raises(ValueError):
         MiningDetector(**kwargs)
+
+
+
+def test_explicit_shared_cpu_sample_does_not_resample_per_detector() -> None:
+    first_gpu = MiningDetector(window_size=1)
+    second_gpu = MiningDetector(window_size=1)
+
+    with patch(
+        "cryspike.detector.psutil.cpu_percent",
+        side_effect=AssertionError("shared sample should be reused"),
+    ):
+        assert first_gpu.analyze_reading(99.0, cpu_util=65.0) is False
+        assert second_gpu.analyze_reading(99.0, cpu_util=65.0) is False
+
+
+def test_invalid_shared_cpu_sample_resets_detector() -> None:
+    detector = MiningDetector(window_size=2)
+    with patch(
+        "cryspike.detector.psutil.cpu_percent",
+        side_effect=AssertionError("invalid supplied sample must not resample"),
+    ):
+        assert detector.analyze_reading(99.0, cpu_util=5.0) is False
+        assert detector.analyze_reading(99.0, cpu_util=float("nan")) is False
+        assert detector.analyze_reading(99.0, cpu_util=5.0) is False
