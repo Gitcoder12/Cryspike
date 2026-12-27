@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from collections import deque
-from typing import Any, Deque, Optional, Sequence
+from typing import Any, Deque, Mapping, Optional, Sequence
 
 try:
     import psutil
@@ -43,6 +43,11 @@ class MiningDetector:
         self.window_size = window_size
         self._suspicious_history: Deque[float] = deque(maxlen=window_size)
 
+    @property
+    def suspicious_count(self) -> int:
+        """Number of consecutive suspicious samples currently recorded."""
+        return len(self._suspicious_history)
+
     @staticmethod
     def _valid_threshold(value: Any) -> bool:
         return (
@@ -54,29 +59,33 @@ class MiningDetector:
 
     @staticmethod
     def _all_processes_excluded(
-        processes: Optional[Sequence[dict]],
+        processes: Optional[Sequence[Mapping[str, Any]]],
         excluded_processes: Optional[Sequence[str]],
     ) -> bool:
         if not processes or not excluded_processes:
             return False
 
-        patterns = [item.casefold().strip() for item in excluded_processes if item.strip()]
+        patterns = [
+            item.casefold().strip()
+            for item in excluded_processes
+            if isinstance(item, str) and item.strip()
+        ]
         if not patterns:
             return False
 
-        names = [
-            str(process.get("name", "unknown")).casefold()
-            for process in processes
-        ]
+        names: list[str] = []
+        for process in processes:
+            raw_name = process.get("name")
+            names.append(raw_name.casefold().strip() if isinstance(raw_name, str) else "")
         return bool(names) and all(
-            any(pattern in name for pattern in patterns)
+            bool(name) and any(pattern in name for pattern in patterns)
             for name in names
         )
 
     def analyze_reading(
         self,
         gpu_util: Optional[float],
-        processes: Optional[Sequence[dict]] = None,
+        processes: Optional[Sequence[Mapping[str, Any]]] = None,
         excluded_processes: Optional[Sequence[str]] = None,
         cpu_util: Optional[float] = None,
     ) -> bool:

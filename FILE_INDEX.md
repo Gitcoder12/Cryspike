@@ -2,12 +2,13 @@
 
 > Generated from the `main` branch. Paths are listed alphabetically; this index does not imply that source modules should be renamed.
 
-**Tracked files:** 19
+**Tracked files:** 20
 
 - [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)
 - [`.gitignore`](./.gitignore)
 - [`cryspike.toml.example`](./cryspike.toml.example)
 - [`cryspike/__init__.py`](./cryspike/__init__.py)
+- [`cryspike/__main__.py`](./cryspike/__main__.py)
 - [`cryspike/alerter.py`](./cryspike/alerter.py)
 - [`cryspike/cli.py`](./cryspike/cli.py)
 - [`cryspike/config.py`](./cryspike/config.py)

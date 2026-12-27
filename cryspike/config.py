@@ -4,22 +4,60 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, List, Optional
 from urllib.parse import urlsplit
 
-try:
+if sys.version_info >= (3, 11):
     import tomllib
-except ImportError:  # Python 3.9 and 3.10
+else:  # pragma: no cover - Python 3.9 and 3.10
     try:
-        import tomli as tomllib  # type: ignore[no-redef]
-    except ImportError:  # pragma: no cover - dependency is declared for older Python
-        tomllib = None  # type: ignore[assignment]
+        import tomli as tomllib
+    except ImportError:
+        tomllib = None
 
 
 class CryspikeConfigError(ValueError):
     """Raised when a configuration source contains invalid values."""
+
+
+def validate_webhook_url(url: str) -> str:
+    """Validate that a webhook URL is a safe HTTPS URL without credentials or control chars."""
+    if not isinstance(url, str):
+        raise CryspikeConfigError("webhook_url must be a URL string.")
+    if not url or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        raise CryspikeConfigError(
+            "webhook_url must be a valid HTTPS URL without whitespace or control characters."
+        )
+    parsed = urlsplit(url)
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise CryspikeConfigError("webhook_url contains an invalid port.") from exc
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise CryspikeConfigError("webhook_url must be a valid HTTPS URL.")
+    return url
+
+
+def redact_webhook_url(url: Optional[str]) -> str:
+    """Return a log-safe representation of a webhook URL with path/token redacted."""
+    if not url:
+        return "none"
+    parsed = urlsplit(url)
+    if parsed.scheme and parsed.hostname:
+        try:
+            port = f":{parsed.port}" if parsed.port is not None else ""
+        except ValueError:
+            port = ""
+        return f"{parsed.scheme}://{parsed.hostname}{port}/<redacted>"
+    return "<redacted>"
 
 
 @dataclass
@@ -40,35 +78,62 @@ class CryspikeConfig:
     })
 
     @classmethod
+    def _load_toml_file(cls, path: Path) -> dict[str, Any]:
+        if tomllib is None:
+            raise CryspikeConfigError(
+                "TOML configuration requires tomli on Python 3.9/3.10."
+            )
+        try:
+            with path.open("rb") as stream:
+                data = tomllib.load(stream)
+        except (OSError, ValueError) as exc:
+            raise CryspikeConfigError(
+                f"Could not read configuration file {path}: {exc}"
+            ) from exc
+        if not isinstance(data, dict):
+            raise CryspikeConfigError(
+                f"Configuration file {path} must contain a TOML table."
+            )
+        return data
+
+    @classmethod
     def from_sources(cls, cli_args: Any = None) -> "CryspikeConfig":
         """Load defaults, then TOML, environment variables, and CLI overrides."""
         cfg = cls()
-        candidates = (
-            Path("cryspike.toml"),
-            Path.home() / ".config" / "cryspike" / "config.toml",
-            Path.home() / ".cryspike.toml",
-        )
-        for candidate in candidates:
-            if candidate.exists():
-                if tomllib is None:
-                    raise CryspikeConfigError(
-                        "TOML configuration requires tomli on Python 3.9/3.10."
-                    )
-                try:
-                    with candidate.open("rb") as stream:
-                        data = tomllib.load(stream)
-                except (OSError, ValueError) as exc:
-                    raise CryspikeConfigError(
-                        f"Could not read configuration file {candidate}: {exc}"
-                    ) from exc
-                if not isinstance(data, dict):
-                    raise CryspikeConfigError(
-                        f"Configuration file {candidate} must contain a TOML table."
-                    )
-                cls._apply_mapping(cfg, data, str(candidate))
-                break
 
-        env_values = {
+        explicit_config: Optional[str] = None
+        if cli_args is not None:
+            cli_config = getattr(cli_args, "config", None)
+            if cli_config is not None:
+                if not isinstance(cli_config, str) or not cli_config.strip():
+                    raise CryspikeConfigError("config path must be a non-empty file path.")
+                explicit_config = cli_config.strip()
+        if explicit_config is None:
+            env_config = os.getenv("CRYSPIKE_CONFIG")
+            if env_config is not None and env_config.strip():
+                explicit_config = env_config.strip()
+
+        if explicit_config is not None:
+            explicit_path = Path(explicit_config).expanduser()
+            if not explicit_path.exists():
+                raise CryspikeConfigError(
+                    f"Configuration file not found: {explicit_path}"
+                )
+            data = cls._load_toml_file(explicit_path)
+            cls._apply_mapping(cfg, data, str(explicit_path))
+        else:
+            candidates = (
+                Path("cryspike.toml"),
+                Path.home() / ".config" / "cryspike" / "config.toml",
+                Path.home() / ".cryspike.toml",
+            )
+            for candidate in candidates:
+                if candidate.exists():
+                    data = cls._load_toml_file(candidate)
+                    cls._apply_mapping(cfg, data, str(candidate))
+                    break
+
+        env_values: dict[str, tuple[str, Any]] = {
             "interval": ("CRYSPIKE_INTERVAL", int),
             "gpu_threshold": ("CRYSPIKE_GPU_THRESHOLD", float),
             "cpu_idle": ("CRYSPIKE_CPU_IDLE", float),
@@ -85,9 +150,14 @@ class CryspikeConfig:
                         f"{env_name} must be a valid {converter.__name__}."
                     ) from exc
 
-        if os.getenv("CRYSPIKE_WEBHOOK") is not None:
-            raw_webhook = os.environ["CRYSPIKE_WEBHOOK"].strip()
-            cfg.webhook_url = raw_webhook or None
+        raw_webhook_env = os.getenv("CRYSPIKE_WEBHOOK")
+        if raw_webhook_env is not None:
+            if not raw_webhook_env.strip():
+                cfg.webhook_url = None
+            elif any(ch in raw_webhook_env for ch in ("\r", "\n")):
+                cfg.webhook_url = raw_webhook_env
+            else:
+                cfg.webhook_url = raw_webhook_env.strip()
         if os.getenv("CRYSPIKE_LOG_FILE") is not None:
             raw_log = os.environ["CRYSPIKE_LOG_FILE"].strip()
             cfg.log_file = raw_log or None
@@ -97,10 +167,9 @@ class CryspikeConfig:
                 for item in os.environ["CRYSPIKE_EXCLUDE_PROCESSES"].split(",")
                 if item.strip()
             ]
-        if os.getenv("CRYSPIKE_DAEMON") is not None:
-            cfg.daemon = cls._parse_bool(
-                os.environ["CRYSPIKE_DAEMON"], "CRYSPIKE_DAEMON"
-            )
+        raw_daemon = os.getenv("CRYSPIKE_DAEMON")
+        if raw_daemon is not None and raw_daemon.strip():
+            cfg.daemon = cls._parse_bool(raw_daemon, "CRYSPIKE_DAEMON")
 
         if cli_args is not None:
             for field_name in (
@@ -110,11 +179,11 @@ class CryspikeConfig:
                 if value is not None:
                     setattr(cfg, field_name, value)
             webhook = getattr(cli_args, "webhook", None)
-            if webhook:
-                cfg.webhook_url = webhook
+            if webhook is not None:
+                cfg.webhook_url = None if webhook == "" else webhook
             log_file = getattr(cli_args, "log_file", None)
-            if log_file:
-                cfg.log_file = log_file
+            if log_file is not None:
+                cfg.log_file = None if log_file == "" else log_file
             excludes = getattr(cli_args, "exclude_process", None)
             if excludes is not None:
                 cfg.exclude_processes = list(excludes)
@@ -127,7 +196,7 @@ class CryspikeConfig:
 
     @classmethod
     def _apply_mapping(
-        cls, cfg: "CryspikeConfig", values: dict, source: str
+        cls, cfg: "CryspikeConfig", values: dict[str, Any], source: str
     ) -> None:
         unknown = sorted(set(values) - cls._KEYS)
         if unknown:
@@ -163,6 +232,8 @@ class CryspikeConfig:
                 raise CryspikeConfigError(f"{name} must be a number from 0 to 100.")
             if not math.isfinite(float(value)) or not 0 <= value <= 100:
                 raise CryspikeConfigError(f"{name} must be a number from 0 to 100.")
+        self.gpu_threshold = float(self.gpu_threshold)
+        self.cpu_idle = float(self.cpu_idle)
 
         if isinstance(self.window, bool) or not isinstance(self.window, int):
             raise CryspikeConfigError("window must be a positive integer.")
@@ -180,20 +251,7 @@ class CryspikeConfig:
         self.exclude_processes = [item.strip() for item in self.exclude_processes]
 
         if self.webhook_url is not None:
-            if not isinstance(self.webhook_url, str):
-                raise CryspikeConfigError("webhook_url must be a URL string.")
-            parsed = urlsplit(self.webhook_url)
-            try:
-                _ = parsed.port
-            except ValueError as exc:
-                raise CryspikeConfigError("webhook_url contains an invalid port.") from exc
-            if (
-                parsed.scheme != "https"
-                or not parsed.hostname
-                or parsed.username is not None
-                or parsed.password is not None
-            ):
-                raise CryspikeConfigError("webhook_url must be a valid HTTPS URL.")
+            self.webhook_url = validate_webhook_url(self.webhook_url)
 
         if self.log_file is not None:
             if not isinstance(self.log_file, str) or not self.log_file.strip():
