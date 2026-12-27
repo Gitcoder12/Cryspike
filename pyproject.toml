@@ -23,11 +23,15 @@ dev = [
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
     "ruff>=0.1.0",
+    "mypy>=1.8.0",
     "build>=1.0.0",
 ]
 
 [project.scripts]
 cryspike = "cryspike.cli:main"
+
+[tool.hatch.build.targets.wheel]
+exclude = ["cryspike/tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["cryspike/tests"]
@@ -38,9 +42,13 @@ line-length = 100
 target-version = "py39"
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+select = ["E", "F", "W", "I", "B"]
 
 [tool.mypy]
 strict = true
 warn_return_any = true
 warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+module = ["pynvml", "psutil"]
+ignore_missing_imports = true

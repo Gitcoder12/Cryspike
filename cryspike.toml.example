@@ -1,5 +1,7 @@
-# Copy to ./cryspike.toml or ~/.config/cryspike/config.toml.
+# Copy to ./cryspike.toml or ~/.config/cryspike/config.toml,
+# or pass an explicit path via --config PATH / CRYSPIKE_CONFIG.
 # CLI flags override environment variables; environment variables override this file.
+# Verify your effective settings (without needing a GPU): cryspike --check-config
 
 interval = 5
 gpu_threshold = 80.0

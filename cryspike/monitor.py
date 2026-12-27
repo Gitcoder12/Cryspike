@@ -19,6 +19,12 @@ class NvidiaGPUMonitor:
     def __init__(self) -> None:
         self._initialized = False
 
+    def __enter__(self) -> "NvidiaGPUMonitor":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.shutdown()
+
     def initialize(self) -> bool:
         if pynvml is None:
             logger.error("nvidia-ml-py is not installed; GPU monitoring is unavailable.")
@@ -50,7 +56,7 @@ class NvidiaGPUMonitor:
             handle = pynvml.nvmlDeviceGetHandleByIndex(device_index)
             utilization = pynvml.nvmlDeviceGetUtilizationRates(handle)
             return float(utilization.gpu)
-        except pynvml.NVMLError as exc:
+        except (pynvml.NVMLError, TypeError, ValueError) as exc:
             logger.error(
                 "Could not query utilization for GPU %d (%s).",
                 device_index,
@@ -61,12 +67,28 @@ class NvidiaGPUMonitor:
     @staticmethod
     def _memory_megabytes(process: Any) -> int:
         memory = getattr(process, "usedGpuMemory", None)
-        if not isinstance(memory, int) or memory < 0 or memory >= 2**63:
+        if (
+            isinstance(memory, bool)
+            or not isinstance(memory, int)
+            or memory < 0
+            or memory >= 2**63
+        ):
             return 0
         return memory // (1024 * 1024)
 
+    @staticmethod
+    def _parse_pid(process: Any) -> Optional[int]:
+        raw_pid = getattr(process, "pid", None)
+        if isinstance(raw_pid, bool) or raw_pid is None:
+            return None
+        try:
+            pid = int(raw_pid)
+        except (TypeError, ValueError):
+            return None
+        return pid if pid > 0 else None
+
     def get_processes(self, device_index: int = 0) -> List[Dict[str, Any]]:
-        """Return de-duplicated compute/graphics processes reported by NVML."""
+        """Return de-duplicated compute/graphics/MPS processes reported by NVML."""
         if not self._initialized or pynvml is None:
             return []
 
@@ -84,31 +106,38 @@ class NvidiaGPUMonitor:
         process_queries = (
             "nvmlDeviceGetComputeRunningProcesses",
             "nvmlDeviceGetGraphicsRunningProcesses",
+            "nvmlDeviceGetMPSComputeRunningProcesses",
         )
+        attempted_queries = 0
+        failed_queries = 0
+
         for query_name in process_queries:
             query = getattr(pynvml, query_name, None)
             if query is None:
                 continue
+            attempted_queries += 1
             try:
                 running = query(handle)
             except pynvml.NVMLError as exc:
+                failed_queries += 1
                 logger.debug("%s unavailable (%s).", query_name, type(exc).__name__)
                 continue
 
             for process in running:
-                pid = int(getattr(process, "pid", 0))
-                if pid <= 0:
+                pid = self._parse_pid(process)
+                if pid is None:
                     continue
                 memory_mb = self._memory_megabytes(process)
                 existing = entries.get(pid)
                 if existing is None:
                     try:
                         raw_name = pynvml.nvmlSystemGetProcessName(pid)
-                        name = (
+                        decoded = (
                             raw_name.decode("utf-8", errors="replace")
                             if isinstance(raw_name, bytes)
                             else str(raw_name)
                         )
+                        name = decoded.rstrip("\x00").strip() or "unknown"
                     except pynvml.NVMLError:
                         name = "unknown"
                     entries[pid] = {
@@ -118,6 +147,12 @@ class NvidiaGPUMonitor:
                     }
                 elif memory_mb > existing["used_memory_mb"]:
                     existing["used_memory_mb"] = memory_mb
+
+        if attempted_queries > 0 and failed_queries == attempted_queries:
+            logger.warning(
+                "NVML process enumeration failed for GPU %d (driver or permission limitation).",
+                device_index,
+            )
 
         return sorted(entries.values(), key=lambda item: item["pid"])
 

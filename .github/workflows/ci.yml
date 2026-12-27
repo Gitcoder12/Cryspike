@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ["main", "unified", "work/**"]
+    branches: ["main", "unified", "work/**", "maintenance/**"]
   pull_request:
     branches: ["main", "unified"]
 
@@ -27,9 +27,14 @@ jobs:
           python -m pip install -e ".[dev]"
       - name: Lint
         run: ruff check .
+      - name: Type check
+        run: mypy cryspike
       - name: Test
         run: pytest --cov=cryspike --cov-report=term-missing
       - name: Build distributions
         run: python -m build
       - name: Verify CLI entry point
-        run: cryspike --version
+        run: |
+          cryspike --version
+          python -m cryspike --version
+          cryspike --check-config
