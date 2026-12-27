@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import math
 import os
 import sys
@@ -10,11 +11,14 @@ from pathlib import Path
 from typing import Any, List, Optional
 from urllib.parse import urlsplit
 
+tomllib: Any
 if sys.version_info >= (3, 11):
-    import tomllib
+    import tomllib as _tomllib
+
+    tomllib = _tomllib
 else:  # pragma: no cover - Python 3.9 and 3.10
     try:
-        import tomli as tomllib
+        tomllib = importlib.import_module("tomli")
     except ImportError:
         tomllib = None
 
