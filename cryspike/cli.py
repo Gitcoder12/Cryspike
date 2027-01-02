@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 import time
@@ -13,6 +14,7 @@ from cryspike import __version__
 from cryspike.alerter import alert
 from cryspike.config import CryspikeConfig, CryspikeConfigError
 from cryspike.detector import MiningDetector
+from cryspike.envelope import evaluate_telemetry_snapshot, load_snapshot_file
 from cryspike.monitor import NvidiaGPUMonitor
 
 
@@ -60,6 +62,10 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--log-file", type=str, default=None, help="Write logs to this file")
     parser.add_argument("--daemon", action="store_true", default=None,
                         help="Suppress console output")
+    parser.add_argument("--snapshot", type=str, default=None,
+                        help="Evaluate an offline GPU/CPU telemetry JSON snapshot and exit")
+    parser.add_argument("--envelope-out", type=str, default=None,
+                        help="Write SHA-256 signed defense_envelope/v1 JSON to this path")
     parser.add_argument("--version", action="version", version=f"Cryspike {__version__}")
     return parser.parse_args(argv)
 
@@ -71,6 +77,28 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except CryspikeConfigError as exc:
         print(f"Cryspike configuration error: {exc}", file=sys.stderr)
         return 2
+
+    if args.snapshot:
+        try:
+            samples = load_snapshot_file(Path(args.snapshot))
+            envelope = evaluate_telemetry_snapshot(
+                samples,
+                gpu_threshold=cfg.gpu_threshold,
+                cpu_idle_threshold=cfg.cpu_idle,
+                window_size=cfg.window,
+                excluded_processes=cfg.exclude_processes,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"Cryspike snapshot error: {exc}", file=sys.stderr)
+            return 2
+        rendered = json.dumps(envelope, indent=2, ensure_ascii=False)
+        if args.envelope_out:
+            out_path = Path(args.envelope_out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered + "\n", encoding="utf-8")
+        else:
+            print(rendered)
+        return 0
 
     setup_logging(cfg.log_file, daemon=cfg.daemon)
     logger = logging.getLogger(__name__)
